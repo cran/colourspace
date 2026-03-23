@@ -15,13 +15,8 @@
 #'   `"hsl"`, or `"hex"`.
 #' @param alpha Alpha channel as numbers in `[0, 1]`. Recycled to match the
 #'   number of colours.
-#' @param fallback Behaviour when `from = "name"` (via
-#'   [convert_colourspace()]/[name_to_hex()]) or when generating names
-#'   elsewhere. `TRUE` (default) returns the closest named colour;
-#'   `FALSE` returns `NA`. Included for API consistency with
-#'   [convert_colourspace()].
-#' @param distance Distance metric used for nearest-name fallback when
-#'   applicable. Included for API consistency with [convert_colourspace()].
+#' @param fallback Passed to [convert_colourspace()]. One of `"all"`
+#'   (default), `"r"`, or `"none"`.
 #' @return A character vector of CSS colors.
 #' @seealso
 #'   [OKLCH in CSS: why we moved from RGB and HSL](https://evilmartians.com/chronicles/oklch-in-css-why-quit-rgb-hsl)
@@ -36,13 +31,9 @@ to_css <- function(value,
                    from = NULL,
                    to = c("oklch", "oklab", "rgb", "hsl", "hex"),
                    alpha = 1,
-                   fallback = TRUE,
-                   distance = c("lab", "oklch", "rgb", "hsl")) {
+                   fallback = c("all", "r", "none")) {
   to <- match.arg(to)
-  if (!is.logical(fallback) || length(fallback) != 1L) {
-    stop("`fallback` must be TRUE or FALSE.", call. = FALSE)
-  }
-  distance <- match.arg(distance)
+  fallback <- match.arg(fallback)
 
   if (is.null(from)) {
     from <- infer_from(value)
@@ -51,7 +42,7 @@ to_css <- function(value,
 
   # Convert first (so we can recycle alpha against the actual output length).
   converted <- convert_colourspace(value, from = from, to = if (to == "hex") "hex" else to,
-                       fallback = fallback, distance = distance)
+                       fallback = fallback)
   n <- css_ncolours(converted, to = to)
   alpha <- normalize_css_alpha(alpha, n = n)
 
@@ -139,15 +130,20 @@ normalize_css_alpha <- function(alpha, n) {
   alpha
 }
 
-fmt_css_number <- function(x, digits = 3) {
+fmt_css_number <- function(x, digits = 4) {
   # Round to a fixed number of decimal places, then trim trailing zeros.
   x <- round(x, digits = digits)
   out <- format(x, trim = TRUE, scientific = FALSE)
   out
 }
 
-fmt_css_percent <- function(x, digits = 3) {
+fmt_css_percent <- function(x, digits = 4) {
   paste0(fmt_css_number(x, digits = digits), "%")
+}
+
+# Format alpha suffix: omit when fully opaque (CSS default).
+fmt_css_alpha <- function(alpha) {
+  ifelse(alpha == 1, "", paste0(" / ", fmt_css_number(alpha)))
 }
 
 format_css_oklch <- function(oklch, alpha) {
@@ -163,15 +159,19 @@ format_css_oklch <- function(oklch, alpha) {
   l[abs(l) < eps] <- 0
   l[abs(l - 1) < eps] <- 1
 
-  # Hue is undefined at C == 0; canonicalise to 0 when chroma rounds to 0.
-  h[round(c, 3) == 0] <- 0
+  # Hue is undefined when chroma is negligible; use CSS "none" keyword.
+  achromatic <- round(c, 3) == 0
+  h_str <- fmt_css_number(h)
+  h_str[achromatic] <- "none"
+  c_str <- fmt_css_number(c)
+  c_str[achromatic] <- "0"
 
   paste0(
     "oklch(",
-    fmt_css_percent(l * 100, 3), " ",
-    fmt_css_number(c, 3), " ",
-    fmt_css_number(h, 3),
-    " / ", fmt_css_number(alpha, 3),
+    fmt_css_percent(l * 100), " ",
+    c_str, " ",
+    h_str,
+    fmt_css_alpha(alpha),
     ")"
   )
 }
@@ -185,7 +185,7 @@ format_css_oklab <- function(oklab, alpha) {
   eps <- 1e-4
   l[abs(l) < eps] <- 0
   l[abs(l - 1) < eps] <- 1
-  paste0("oklab(", fmt_css_number(l, 3), " ", fmt_css_number(a, 3), " ", fmt_css_number(b, 3), " / ", fmt_css_number(alpha, 3), ")")
+  paste0("oklab(", fmt_css_number(l), " ", fmt_css_number(a), " ", fmt_css_number(b), fmt_css_alpha(alpha), ")")
 }
 
 format_css_rgb <- function(rgb, alpha) {
@@ -193,7 +193,7 @@ format_css_rgb <- function(rgb, alpha) {
   r <- round(mat[, 1])
   g <- round(mat[, 2])
   b <- round(mat[, 3])
-  paste0("rgb(", r, " ", g, " ", b, " / ", fmt_css_number(alpha, 3), ")")
+  paste0("rgb(", r, " ", g, " ", b, fmt_css_alpha(alpha), ")")
 }
 
 format_css_hsl <- function(hsl, alpha) {
@@ -201,7 +201,7 @@ format_css_hsl <- function(hsl, alpha) {
   h <- mat[, 1]
   s <- mat[, 2]
   l <- mat[, 3]
-  paste0("hsl(", fmt_css_number(h, 3), " ", fmt_css_percent(s, 3), " ", fmt_css_percent(l, 3), " / ", fmt_css_number(alpha, 3), ")")
+  paste0("hsl(", fmt_css_number(h), " ", fmt_css_percent(s), " ", fmt_css_percent(l), fmt_css_alpha(alpha), ")")
 }
 
 format_css_hex <- function(hex, alpha) {
